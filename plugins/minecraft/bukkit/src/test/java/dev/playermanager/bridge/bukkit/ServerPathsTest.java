@@ -1,0 +1,171 @@
+package dev.playermanager.bridge.bukkit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.playermanager.bridge.codec.Json;
+import dev.playermanager.bridge.config.BridgeConfig;
+import dev.playermanager.bridge.config.BridgeFiles;
+import dev.playermanager.bridge.spi.BridgeLog;
+import java.io.IOException;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.UUID;
+import org.bukkit.World;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ServerPathsTest {
+    @TempDir Path root;
+
+    @Test void defaultContainerUsesTheServerRoot() throws IOException {
+        ServerPaths paths = new ServerPaths(root, root.resolve("."));
+        paths.prepareConfig(BridgeLog.STDERR);
+        assertEquals(root, paths.root);
+        assertEquals(root, paths.worldContainer);
+        assertFalse(Files.exists(root.resolve(".playermanager")));
+        WorldMap.Info info = new WorldMap(paths).of(world(root.resolve("survival")));
+        assertEquals("survival", info.world);
+        assertEquals(root.resolve("survival").toFile(), info.saveFolder);
+    }
+
+    @Test void customContainerKeepsServerFilesAndWorldDataSeparate() throws IOException {
+        Path container = Files.createDirectory(root.resolve("worlds"));
+        ServerPaths paths = new ServerPaths(root, container);
+        paths.prepareConfig(BridgeLog.STDERR);
+        BridgeFiles files = new BridgeFiles(paths.root);
+        files.ensureDirs();
+        files.writeBridgeJson("unix", null, "paper", "123", "1.20.1", "test");
+        assertEquals(".playermanager/bridge.sock", Json.parseObject(Files.readString(root.resolve(".playermanager/bridge.json"))).get("socket"));
+        assertEquals(root.resolve(".playermanager/bridge.sock"), files.socket);
+        assertFalse(Files.exists(container.resolve(".playermanager")));
+
+        Files.writeString(root.resolve("server.properties"), "resource-pack=packs/main.zip");
+        Files.writeString(root.resolve("ops.json"), "[{\"uuid\":\"abc\",\"name\":\"Alex\"}]");
+        assertEquals("packs/main.zip", SentPacks.serverProperties(paths.root).getProperty("resource-pack"));
+        assertEquals("Alex", new RosterFiles(paths.root).ops().get("abc").get("name"));
+
+        WorldMap worlds = new WorldMap(paths);
+        Path save = container.resolve("survival");
+        Path player = Files.createDirectories(save.resolve("playerdata")).resolve("abc.dat");
+        Files.writeString(player, "data");
+        WorldMap.Info info = worlds.of(world(save));
+        assertEquals("worlds/survival", info.world);
+        assertEquals(player, OfflineData.dataFile(info.saveFolder.toPath(), "abc"));
+
+        WorldMap.Info dimension = worlds.of(world(save.resolve("dimensions/example/caves")));
+        assertEquals("worlds/survival", dimension.world);
+        assertEquals("example:caves", dimension.dimension);
+        assertEquals(save.toFile(), dimension.saveFolder);
+    }
+
+    @Test void aDisplayNameCannotRedirectPlayerFilesToAnotherSave() {
+        Path server = root.resolve("server");
+        Path external = root.resolve("worlds");
+        WorldMap worlds = new WorldMap(new ServerPaths(server, external));
+        WorldMap.Info info = worlds.of(world(external.resolve("survival")));
+        assertEquals("survival", info.world);
+        assertEquals(external.resolve("survival").toFile(), info.saveFolder);
+        assertNull(worlds.of(world(root.resolve("unrelated/survival"))).saveFolder);
+    }
+
+    @Test void migrationRetainsRestrictionsAndPackLocationsButNeverImportsCredentials() throws IOException {
+        Path old = Files.createDirectories(root.resolve("worlds/.playermanager"));
+        String config = "{\"disabled_actions\":[\"wipe\"],\"platform\":{\"asset_paths\":[\"packs/a.zip\"]},\"custom\":true}";
+        Files.writeString(old.resolve("config.json"), config);
+        Files.writeString(old.resolve("token"), "old secret");
+        Files.writeString(old.resolve("bridge.json"), "stale");
+        ServerPaths paths = new ServerPaths(root, old.getParent());
+        paths.prepareConfig(BridgeLog.STDERR);
+
+        BridgeFiles current = new BridgeFiles(root);
+        BridgeConfig migrated = BridgeConfig.loadOrCreate(current.config, BridgeLog.STDERR);
+        assertFalse(migrated.actionEnabled("wipe"));
+        assertEquals(List.of("worlds/packs/a.zip"), migrated.platformStrings("asset_paths", List.of()));
+        assertEquals(true, Json.parseObject(Files.readString(current.config)).get("custom"));
+        assertEquals(config, Files.readString(old.resolve("config.json")));
+        assertFalse(Files.exists(current.token));
+        assertFalse(Files.exists(current.bridgeJson));
+
+        Files.writeString(current.config, "{\"enabled_ops\":[]}");
+        paths.prepareConfig(BridgeLog.STDERR);
+        assertEquals("{\"enabled_ops\":[]}", Files.readString(current.config));
+    }
+
+    @Test void externalContainerCanUpgradeTheAutogeneratedConfig() throws IOException {
+        Path server = Files.createDirectory(root.resolve("server"));
+        Path container = Files.createDirectory(root.resolve("external"));
+        BridgeFiles old = new BridgeFiles(container);
+        BridgeConfig.defaults().save(old.config);
+        byte[] before = Files.readAllBytes(old.config);
+        Files.writeString(old.token, "legacy token");
+        Files.writeString(old.socket, "old socket");
+
+        new ServerPaths(server, container).prepareConfig(BridgeLog.STDERR);
+
+        BridgeFiles current = new BridgeFiles(server);
+        assertArrayEquals(before, Files.readAllBytes(current.config));
+        assertArrayEquals(before, Files.readAllBytes(old.config));
+        assertFalse(Files.exists(current.token));
+        assertFalse(Files.exists(current.socket));
+        assertEquals("legacy token", Files.readString(old.token));
+        assertEquals("old socket", Files.readString(old.socket));
+    }
+
+    @Test void externalConfigRetainsRestrictionsAndResolvesTheOriginalPack() throws IOException {
+        Path server = Files.createDirectory(root.resolve("server"));
+        Path container = Files.createDirectory(root.resolve("external"));
+        BridgeFiles old = new BridgeFiles(container);
+        old.ensureDirs();
+        Files.writeString(old.config, "{\"enabled_ops\":[\"hello\"],\"disabled_actions\":[\"wipe\"],"
+                + "\"platform\":{\"asset_paths\":[\"packs/custom.zip\"]}}");
+
+        new ServerPaths(server, container).prepareConfig(BridgeLog.STDERR);
+
+        BridgeConfig current = BridgeConfig.loadOrCreate(new BridgeFiles(server).config, BridgeLog.STDERR);
+        assertFalse(current.actionEnabled("wipe"));
+        assertFalse(current.opEnabled("players.list"));
+        assertEquals(container.resolve("packs/custom.zip"), Path.of(current.platformStrings("asset_paths", List.of()).get(0)));
+    }
+
+    @Test void invalidOrLinkedLegacySettingsDoNotSilentlyEnableDefaults() throws IOException {
+        Path old = Files.createDirectories(root.resolve("worlds/.playermanager"));
+        ServerPaths paths = new ServerPaths(root, old.getParent());
+        Path config = old.resolve("config.json");
+        Files.writeString(config, "{");
+        IOException error = assertThrows(IOException.class, () -> paths.prepareConfig(BridgeLog.STDERR));
+        assertTrue(error.getMessage().contains("config.json"));
+        Files.delete(config);
+        Files.createSymbolicLink(config, Files.writeString(root.resolve("private.json"), "{}"));
+        assertThrows(IOException.class, () -> paths.prepareConfig(BridgeLog.STDERR));
+        assertFalse(Files.exists(root.resolve(".playermanager/config.json")));
+    }
+
+    @Test void linkedStateDirectoriesAreNeverUsedForMigration() throws IOException {
+        Path server = Files.createDirectory(root.resolve("server"));
+        Path external = Files.createDirectory(root.resolve("worlds"));
+        Path other = Files.createDirectory(root.resolve("private"));
+        Files.writeString(other.resolve("config.json"), "{}");
+        ServerPaths paths = new ServerPaths(server, external);
+        Files.createSymbolicLink(external.resolve(".playermanager"), other);
+        assertThrows(IOException.class, () -> paths.prepareConfig(BridgeLog.STDERR));
+        assertFalse(Files.exists(server.resolve(".playermanager")));
+        Files.createSymbolicLink(server.resolve(".playermanager"), other);
+        assertThrows(IOException.class, () -> paths.prepareConfig(BridgeLog.STDERR));
+        assertEquals("{}", Files.readString(other.resolve("config.json")));
+    }
+
+    private static World world(Path folder) {
+        UUID id = UUID.randomUUID();
+        return (World) Proxy.newProxyInstance(World.class.getClassLoader(), new Class<?>[] {World.class}, (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "getUID": return id;
+                case "getEnvironment": return World.Environment.NORMAL;
+                case "getName": return folder.getFileName().toString();
+                case "getWorldFolder": return folder.toFile();
+                default: throw new AssertionError(method);
+            }
+        });
+    }
+}

@@ -43,13 +43,13 @@ final class Ctx {
     final ConcurrentHashMap<UUID, String> brands = new ConcurrentHashMap<UUID, String>();
     final dev.playermanager.bridge.util.IpBans.LastSeen lastIps = new dev.playermanager.bridge.util.IpBans.LastSeen();
 
-    Ctx(Plugin plugin, Env env, BridgeLog log, Path root) {
+    Ctx(Plugin plugin, Env env, BridgeLog log, ServerPaths paths) {
         this.plugin = plugin;
         this.env = env;
         this.log = log;
-        this.root = root;
+        this.root = paths.root;
         this.scheduler = new BukkitScheduler(plugin, env.folia);
-        this.worlds = new WorldMap(root);
+        this.worlds = new WorldMap(paths);
         this.items = new ItemConverter(env, log);
         final AtomicInteger n = new AtomicInteger();
         this.async = Executors.newFixedThreadPool(2, new ThreadFactory() {
@@ -114,11 +114,7 @@ final class Ctx {
     void refreshWorlds() {
         List<org.bukkit.World> ws = new ArrayList<org.bukkit.World>(org.bukkit.Bukkit.getWorlds());
         worldList = java.util.Collections.unmodifiableList(ws);
-        if (!ws.isEmpty()) {
-            // save root of the default world (the folder with level.dat / playerdata); newer layouts keep dimensions below it
-            WorldMap.Info i = worlds.of(ws.get(0));
-            mainWorldFolder = i.world.equals(".") ? root.toFile() : root.resolve(i.world).toFile();
-        }
+        mainWorldFolder = ws.isEmpty() ? null : worlds.of(ws.get(0)).saveFolder;
     }
 
     /** Remembers the address a player connected from (the {@code banned_ips} group of players who are offline later). */

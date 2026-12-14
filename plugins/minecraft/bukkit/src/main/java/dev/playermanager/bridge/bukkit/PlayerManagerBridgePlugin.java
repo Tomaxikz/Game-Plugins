@@ -4,7 +4,7 @@ import dev.playermanager.bridge.BridgeCore;
 import dev.playermanager.bridge.spi.BridgeLog;
 import dev.playermanager.bridge.spi.PlatformInfo;
 import dev.playermanager.bridge.util.Versions;
-import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -38,9 +38,9 @@ public final class PlayerManagerBridgePlugin extends JavaPlugin {
                 log.warn("Minecraft " + env.gameVersion + " is older than " + MIN_MC + "; the Player Manager bridge is disabled on this server");
                 return;
             }
-            Path root = Bukkit.getWorldContainer().toPath().toAbsolutePath().normalize();
+            final ServerPaths paths = new ServerPaths(Paths.get(""), Bukkit.getWorldContainer().toPath());
             dev.playermanager.bridge.util.TaskStats.startReporter(log);
-            ctx = new Ctx(this, env, log, root);
+            ctx = new Ctx(this, env, log, paths);
             ctx.refreshWorlds();
             ctx.items.probe();
             BukkitEvents events = new BukkitEvents(ctx);
@@ -65,7 +65,7 @@ public final class PlayerManagerBridgePlugin extends JavaPlugin {
             if (ctx.perms.hasVault()) integrations.add("vault");
             for (String n : new String[] {"Nexo", "Oraxen", "ItemsAdder"}) if (Bukkit.getPluginManager().getPlugin(n) != null) integrations.add(n.toLowerCase());
 
-            PlatformInfo info = PlatformInfo.builder(env.platform, root)
+            PlatformInfo info = PlatformInfo.builder(env.platform, paths.root)
                     .platformVersion(env.platformVersion)
                     .gameVersion(env.gameVersion)
                     .bridgeVersion(getDescription().getVersion())
@@ -83,16 +83,27 @@ public final class PlayerManagerBridgePlugin extends JavaPlugin {
                 log.warn("chunk surface events unavailable: " + t);
             }
             final BridgeCore c = new BridgeCore(platform);
-            core = c;
             events.attach(c);
+            final Ctx startup = ctx;
             // file + socket setup off the main thread
-            ctx.async.execute(new Runnable() {
+            startup.async.execute(new Runnable() {
                 public void run() {
                     try {
-                        ctx.roster.refreshNow();            // ops/whitelist/ban/usercache files: read here, never on the server thread
-                        if (c.start()) { ctx.config = c.config(); events.bindBus(c.events()); }
+                        paths.prepareConfig(log);
+                        startup.roster.refreshNow();
+                        if (startup.async.isShutdown() || !c.start()) return;
+
+                        synchronized (PlayerManagerBridgePlugin.this) {
+                            if (startup.async.isShutdown()) {
+                                c.stop();
+                                return;
+                            }
+                            core = c;
+                            startup.config = c.config();
+                            events.bindBus(c.events());
+                        }
                     } catch (Throwable t) {
-                        ctx.log.error("bridge start failed", t);
+                        log.error("bridge start failed", t);
                     }
                 }
             });
@@ -102,12 +113,13 @@ public final class PlayerManagerBridgePlugin extends JavaPlugin {
     }
 
     @Override
-    public void onDisable() {
+    public synchronized void onDisable() {
         try {
             if (core != null) core.stop();
         } catch (Throwable ignored) { }
         try {
             if (ctx != null) ctx.shutdown();
         } catch (Throwable ignored) { }
+        core = null;
     }
 }

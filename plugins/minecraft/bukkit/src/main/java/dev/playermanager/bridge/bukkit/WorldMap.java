@@ -20,16 +20,18 @@ final class WorldMap {
         final String dimension;    // namespaced dimension id
         final String environment;  // normal | nether | the_end | custom
         final String name;         // Bukkit world name
-        Info(String world, String dimension, String environment, String name) {
+        final File saveFolder;
+        Info(String world, String dimension, String environment, String name, File saveFolder) {
             this.world = world; this.dimension = dimension; this.environment = environment; this.name = name;
+            this.saveFolder = saveFolder;
         }
     }
 
     private static final Pattern DIM_LAYOUT = Pattern.compile("^(.*)/dimensions/([a-z0-9_.-]+)/([a-z0-9_./-]+)$");
     private final Map<UUID, Info> cache = new ConcurrentHashMap<UUID, Info>();
-    private final Path root;
+    private final ServerPaths paths;
 
-    WorldMap(Path serverRoot) { this.root = serverRoot.toAbsolutePath().normalize(); }
+    WorldMap(ServerPaths paths) { this.paths = paths; }
 
     Info of(World w) {
         Info i = cache.get(w.getUID());
@@ -43,18 +45,23 @@ final class WorldMap {
     private Info compute(World w) {
         String env = w.getEnvironment().name();
         String environment = env.equals("NORMAL") ? "normal" : env.equals("NETHER") ? "nether" : env.equals("THE_END") ? "the_end" : "custom";
-        String rel;
+        String rel = w.getName();
+        File saveFolder = null;
         try {
-            File f = w.getWorldFolder();
-            Path p = f.toPath().toAbsolutePath().normalize();
-            rel = p.startsWith(root) ? root.relativize(p).toString().replace(File.separatorChar, '/') : f.getName();
-        } catch (Throwable t) {
-            rel = w.getName();
-        }
-        if (rel.isEmpty()) rel = ".";
-        Matcher m = DIM_LAYOUT.matcher(rel);
-        if (m.matches()) {
-            return new Info(m.group(1), m.group(2) + ":" + m.group(3), environment, w.getName());
+            Path folder = paths.root.resolve(w.getWorldFolder().toPath()).normalize();
+            Path base = folder.startsWith(paths.root) ? paths.root : paths.worldContainer;
+            if (folder.startsWith(base)) {
+                rel = base.relativize(folder).toString().replace(File.separatorChar, '/');
+                if (rel.isEmpty()) rel = ".";
+                Matcher m = DIM_LAYOUT.matcher(rel);
+                if (m.matches()) {
+                    return new Info(m.group(1), m.group(2) + ":" + m.group(3), environment, w.getName(),
+                            base.resolve(m.group(1)).toFile());
+                }
+                saveFolder = folder.toFile();
+            }
+        } catch (RuntimeException e) {
+            // A display name alone must never select a directory for offline player writes.
         }
         String dim;
         if (environment.equals("normal")) dim = "minecraft:overworld";
@@ -64,7 +71,7 @@ final class WorldMap {
             String k = Reflect.keyOf(w);
             dim = k != null ? k : "minecraft:" + w.getName().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_.-]", "_");
         }
-        return new Info(rel, dim, environment, w.getName());
+        return new Info(rel, dim, environment, w.getName(), saveFolder);
     }
 
     List<World> worlds() { return new ArrayList<World>(Bukkit.getWorlds()); }
