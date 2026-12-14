@@ -16,7 +16,6 @@ method com.hypixel.hytale.server.core.universe.PlayerRef getUuid()
 method com.hypixel.hytale.server.core.universe.PlayerRef getUsername()
 method com.hypixel.hytale.server.core.universe.PlayerRef getReference()
 method com.hypixel.hytale.server.core.universe.world.World execute(java.lang.Runnable)
-method com.hypixel.hytale.server.core.universe.world.World scheduleAfter(java.lang.Runnable,long,java.util.concurrent.TimeUnit)
 method com.hypixel.hytale.server.core.universe.world.World getTickStepNanos()
 method com.hypixel.hytale.server.core.universe.world.World getName()
 method com.hypixel.hytale.server.core.universe.world.World getPlayerRefs()
@@ -123,17 +122,20 @@ method com.hypixel.hytale.server.core.permissions.PermissionsModule getGroupsFor
 method com.hypixel.hytale.server.core.permissions.PermissionsModule getFirstPermissionProvider()
 method com.hypixel.hytale.server.core.permissions.provider.PermissionProvider getUserPermissions(java.util.UUID)
 
-[nearby] requires=position
+# @npc resolves to the role-bearing component on the running Hytale build.
+[npc] requires=base
+declaredMethod @npc getComponentType()
+method com.hypixel.hytale.server.core.universe.world.npc.INonPlayerCharacter getNPCTypeId()
+
+[nearby] requires=position,npc
 method com.hypixel.hytale.server.core.modules.entity.EntityModule get()
 method com.hypixel.hytale.server.core.modules.entity.EntityModule getEntitySpatialResourceType()
 method com.hypixel.hytale.component.spatial.SpatialResource getSpatialStructure()
 method com.hypixel.hytale.component.spatial.SpatialStructure ordered(org.joml.Vector3dc,double,java.util.List)
 method com.hypixel.hytale.component.Store getResource(com.hypixel.hytale.component.ResourceType)
 method com.hypixel.hytale.server.core.entity.UUIDComponent getComponentType()
-method com.hypixel.hytale.server.npc.entities.NPCEntity getNPCTypeId()
 method com.hypixel.hytale.server.core.entity.UUIDComponent getUuid()
 method com.hypixel.hytale.server.core.modules.entity.item.ItemComponent getComponentType()
-method com.hypixel.hytale.server.npc.entities.NPCEntity getComponentType()
 method com.hypixel.hytale.server.core.universe.PlayerRef getComponentType()
 
 [kick] requires=base
@@ -220,13 +222,12 @@ method com.hypixel.hytale.server.core.io.PacketHandler$DisconnectReason getServe
 method com.hypixel.hytale.server.core.universe.PlayerRef getWorldUuid()
 method com.hypixel.hytale.server.core.universe.Universe getWorld(java.util.UUID)
 
-[event.death] requires=position,listeners
+[event.death] requires=position,listeners,npc
 type com.hypixel.hytale.server.core.modules.entity.damage.DeathComponent
 method com.hypixel.hytale.server.core.modules.entity.damage.DeathComponent getComponentType()
 method com.hypixel.hytale.server.core.modules.entity.damage.DamageCause getId()
 method com.hypixel.hytale.server.core.Message getRawText()
 method com.hypixel.hytale.server.core.universe.PlayerRef getComponentType()
-method com.hypixel.hytale.server.npc.entities.NPCEntity getComponentType()
 method com.hypixel.hytale.server.core.modules.entity.damage.DeathComponent getDeathMessage()
 method com.hypixel.hytale.server.core.modules.entity.damage.DeathComponent getDeathCause()
 method com.hypixel.hytale.server.core.modules.entity.damage.DeathComponent getDeathInfo()
@@ -247,6 +248,7 @@ method com.hypixel.hytale.server.core.universe.world.storage.ChunkStore getChunk
 method com.hypixel.hytale.server.core.universe.world.storage.ChunkStore getChunkSectionReference(int,int,int)
 method com.hypixel.hytale.server.core.universe.world.storage.ChunkStore getStore()
 method com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk getComponentType()
+method com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk getTint(int,int)
 method com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn getComponentType()
 method com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn getHeight(int,int)
 field com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn NO_HEIGHT
@@ -256,13 +258,11 @@ method com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSe
 method com.hypixel.hytale.math.util.ChunkUtil indexChunk(int,int)
 field com.hypixel.hytale.math.util.ChunkUtil SIZE
 field com.hypixel.hytale.math.util.ChunkUtil BITS
+field com.hypixel.hytale.math.util.ChunkUtil HEIGHT_SECTIONS
 ctor com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder (long,int,int,com.hypixel.hytale.server.core.universe.world.World)
 method com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder getImage()
-declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder blockChunk
+# RendererSections binds the version-specific section and tint inputs before map.tiles is advertised.
 declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder heightmapColumn
-declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder blockSections
-declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder fluidSections
-declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder environmentSections
 declaredField com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder neighborHeightSamples
 declaredMethod com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder generateImageAsync()
 field com.hypixel.hytale.protocol.packets.worldmap.MapImage width
@@ -356,7 +356,7 @@ method com.hypixel.hytale.server.core.asset.type.weather.config.Weather getId()
 method com.hypixel.hytale.assetstore.map.IndexedLookupTableAssetMap getAsset(int)
 
 # every member the statistics systems read (games/hytale.md §17)
-[stats] requires=listeners
+[stats] requires=listeners,npc
 type com.hypixel.hytale.component.system.EntityEventSystem
 type com.hypixel.hytale.component.system.tick.EntityTickingSystem
 method com.hypixel.hytale.component.ArchetypeChunk getComponent(int,com.hypixel.hytale.component.ComponentType)
@@ -377,7 +377,6 @@ method com.hypixel.hytale.server.core.modules.entity.damage.DamageModule getInsp
 method com.hypixel.hytale.server.core.modules.entity.damage.Damage getAmount()
 method com.hypixel.hytale.server.core.modules.entity.damage.Damage getSource()
 method com.hypixel.hytale.server.core.modules.entity.damage.Damage$EntitySource getRef()
-method com.hypixel.hytale.server.npc.entities.NPCEntity getRoleName()
 method com.hypixel.hytale.server.core.entity.movement.MovementStatesComponent getComponentType()
 method com.hypixel.hytale.server.core.entity.movement.MovementStatesComponent getMovementStates()
 field com.hypixel.hytale.protocol.MovementStates mounting
@@ -392,7 +391,6 @@ field com.hypixel.hytale.protocol.MovementStates jumping
 method com.hypixel.hytale.server.core.entity.entities.Player getPlayerConfigData()
 method com.hypixel.hytale.server.core.entity.entities.player.data.PlayerConfigData getDiscoveredZones()
 method com.hypixel.hytale.server.core.universe.PlayerRef getComponentType()
-method com.hypixel.hytale.server.npc.entities.NPCEntity getComponentType()
 method com.hypixel.hytale.server.core.universe.world.storage.ChunkStore getWorld()
 
 # Hytale-only event types (games/hytale.md §16)
@@ -424,10 +422,9 @@ method com.hypixel.hytale.server.core.event.events.player.DrainPlayerFromWorldEv
 method com.hypixel.hytale.server.core.event.events.player.DrainPlayerFromWorldEvent getHolder()
 method com.hypixel.hytale.component.Holder getComponent(com.hypixel.hytale.component.ComponentType)
 
-[event.kill] requires=listeners
+[event.kill] requires=listeners,npc
 method com.hypixel.hytale.server.core.modules.entity.damage.event.KillFeedEvent$KillerMessage getTargetRef()
 method com.hypixel.hytale.server.core.inventory.InventoryComponent getItemInHand(com.hypixel.hytale.component.ComponentAccessor,com.hypixel.hytale.component.Ref)
-method com.hypixel.hytale.server.npc.entities.NPCEntity getRoleName()
 
 [event.craft] requires=listeners
 method com.hypixel.hytale.server.core.event.events.ecs.CraftRecipeEvent$Post getCraftedRecipe()

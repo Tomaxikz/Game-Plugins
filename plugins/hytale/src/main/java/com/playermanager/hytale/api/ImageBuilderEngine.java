@@ -12,39 +12,24 @@ import com.playermanager.hytale.BridgeLog;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
-import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 
 /**
- * {@link MapRenderer.Engine} over the server's {@code ImageBuilder}. Its inputs are private, so they are reached through
- * VarHandles and one MethodHandle, resolved once at startup ({@code probes.txt}, sections {@code map.tiles} and
- * {@code map.tiles.pool}, lists exactly {@link #FIELDS}, {@link #GENERATE} and {@link #ACQUIRE}).
- *
- * <p><b>Pool.</b> The server keeps up to 64 builders in a static queue: {@code acquire(index, w, h, world)} (private
- * static) polls one of the same image size, {@code reset}s it (clears every section array, the neighbour samples and
- * the colour tables) and otherwise constructs a new one; {@code release()} (public) clears {@code world},
- * {@code blockChunk}, {@code image}, the block and fluid section arrays and offers the builder back (it is not
- * idempotent: a second call would queue the same builder twice, so a {@link Job} gives it back exactly once). It leaves
- * {@code environmentSections} and {@code heightmapColumn} set, which would keep chunk data of unloaded chunks reachable
- * from the pool, so {@link Job#close} clears those two first. Without a reachable pool (probe failed) builders are
- * constructed directly and simply dropped.
+ * Resolves the private renderer inputs once at startup. {@link RendererSections} handles the two section layouts.
+ * Hytale's pool accepts duplicate releases, so each job must return its builder exactly once.
  */
 final class ImageBuilderEngine implements MapRenderer.Engine {
     static final String CLASS =
             "com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder";
     /** The non-public fields the renderer is fed through (the probe lists the same names). */
-    static final List<String> FIELDS = List.of("blockChunk", "heightmapColumn", "blockSections", "fluidSections",
-            "environmentSections", "neighborHeightSamples");
+    static final List<String> FIELDS = List.of("heightmapColumn", "neighborHeightSamples");
     static final String GENERATE = "generateImageAsync";
     static final String ACQUIRE = "acquire";
 
-    private final VarHandle blockChunk;
+    private final RendererSections sections;
     private final VarHandle heightmapColumn;
-    private final VarHandle blockSections;
-    private final VarHandle fluidSections;
-    private final VarHandle environmentSections;
     private final VarHandle neighborSamples;
     /** {@code (ImageBuilder) -> ImageBuilder}. */
     private final MethodHandle generate;
@@ -55,12 +40,9 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
     ImageBuilderEngine(Class<?> builder, boolean pooled, String acquireName) throws ReflectiveOperationException {
         // private access to the server's class (both are unnamed modules); setAccessible alone does not cover VarHandles
         MethodHandles.Lookup lookup = MethodHandles.privateLookupIn(builder, MethodHandles.lookup());
-        blockChunk = lookup.unreflectVarHandle(open(builder, FIELDS.get(0)));
-        heightmapColumn = lookup.unreflectVarHandle(open(builder, FIELDS.get(1)));
-        blockSections = lookup.unreflectVarHandle(open(builder, FIELDS.get(2)));
-        fluidSections = lookup.unreflectVarHandle(open(builder, FIELDS.get(3)));
-        environmentSections = lookup.unreflectVarHandle(open(builder, FIELDS.get(4)));
-        neighborSamples = lookup.unreflectVarHandle(open(builder, FIELDS.get(5)));
+        sections = RendererSections.bind(builder, lookup);
+        heightmapColumn = lookup.findVarHandle(builder, FIELDS.get(0), HeightmapColumn.class);
+        neighborSamples = lookup.findVarHandle(builder, FIELDS.get(1), int[].class);
         generate = lookup.unreflect(method(builder, GENERATE));
         MethodHandle pool = null;
         if (pooled) {
@@ -71,10 +53,6 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
             }
         }
         acquire = pool;
-    }
-
-    private static Field open(Class<?> c, String name) throws ReflectiveOperationException {
-        return c.getDeclaredField(name);
     }
 
     private static Method method(Class<?> c, String name, Class<?>... params) throws ReflectiveOperationException {
@@ -113,24 +91,22 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
         if (ib == null) {
             ib = new ImageBuilder(chunkIndex, imageSize, imageSize, world);
         }
-        return new Used(ib, fromPool);
+        return new Used(ib, fromPool, imageSize);
     }
 
     /** One builder in use. */
     final class Used implements MapRenderer.Job {
         private final ImageBuilder ib;
         private final boolean fromPool;
-        private final BlockSection[] blocks;
-        private final FluidSection[] fluids;
-        private final EnvironmentSection[] environments;
+        private final int size;
+        private final RendererSections.Layers layers;
         private boolean closed;
 
-        private Used(ImageBuilder ib, boolean fromPool) {
+        private Used(ImageBuilder ib, boolean fromPool, int size) {
             this.ib = ib;
             this.fromPool = fromPool;
-            this.blocks = (BlockSection[]) blockSections.get(ib);
-            this.fluids = (FluidSection[]) fluidSections.get(ib);
-            this.environments = (EnvironmentSection[]) environmentSections.get(ib);
+            this.size = size;
+            this.layers = sections.open(ib);
         }
 
         ImageBuilder builder() {
@@ -139,17 +115,17 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
 
         @Override
         public BlockSection[] blockSections() {
-            return blocks;
+            return layers.blocks();
         }
 
         @Override
         public FluidSection[] fluidSections() {
-            return fluids;
+            return layers.fluids();
         }
 
         @Override
         public EnvironmentSection[] environmentSections() {
-            return environments;
+            return layers.environments();
         }
 
         @Override
@@ -159,8 +135,12 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
 
         @Override
         public void inputs(BlockChunk chunk, HeightmapColumn heightmap) {
-            blockChunk.set(ib, chunk);
             heightmapColumn.set(ib, heightmap);
+            try {
+                sections.prepare(ib, layers, size, chunk, heightmap);
+            } catch (Throwable t) {
+                throw new MapRenderer.RenderFailed(t);
+            }
         }
 
         @Override
@@ -180,7 +160,7 @@ final class ImageBuilderEngine implements MapRenderer.Engine {
             }
             closed = true;
             if (fromPool) {
-                Arrays.fill(environments, null);
+                Arrays.fill(layers.environments(), null);
                 heightmapColumn.set(ib, (HeightmapColumn) null);
                 ib.release(); // last: afterwards another thread may own the builder
             }

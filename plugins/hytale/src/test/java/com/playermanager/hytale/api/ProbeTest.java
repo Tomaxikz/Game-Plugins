@@ -187,6 +187,19 @@ class ProbeTest {
     }
 
     @Test
+    void missingNpcApiDoesNotDisableThePlayerList() {
+        BridgeLog log = new BridgeLog(Path.of("/dev/null"), null);
+        Probe probe = withBrokenMember("[npc] requires=base");
+        Capabilities caps = new HytaleProvider(log, BUILD, BUILD, "1.0.0", getClass().getClassLoader()).probe(probe);
+        assertTrue(caps.ops().contains("players.list"));
+        assertTrue(caps.ops().contains("player.get"));
+        assertFalse(caps.ops().contains("player.nearby"));
+        assertFalse(probe.ok("event.kill"));
+        assertFalse(probe.ok("event.death"));
+        assertFalse(probe.ok("stats"));
+    }
+
+    @Test
     void runningBuildMismatchStillProbesAndReportsRunningBuild() {
         BridgeLog log = new BridgeLog(Path.of("/dev/null"), null);
         Capabilities caps = new HytaleProvider(log, BUILD, "9.9.9", "1.0.0", getClass().getClassLoader()).probe();

@@ -76,10 +76,10 @@ final class Worlds {
                 live().execute(r);
             }
 
-            /** Lands in the world's own task queue after the delay (HytaleServer.SCHEDULED_EXECUTOR -> offer). */
             @Override
             public void later(Runnable r, long delayNanos) {
-                live().scheduleAfter(r, delayNanos, TimeUnit.NANOSECONDS);
+                // Hytale 0.8 removed scheduleAfter. Only the delay runs outside the world queue.
+                CompletableFuture.delayedExecutor(delayNanos, TimeUnit.NANOSECONDS, live()).execute(r);
             }
 
             @Override

@@ -17,7 +17,7 @@ class WorldBatcherTest {
 
     /**
      * A world that behaves like the real one (verified with javap): {@code consumeTaskQueue} polls the task deque
-     * until it is EMPTY, tasks added meanwhile included, twice per tick; {@code scheduleAfter} offers its task to the
+     * until it is EMPTY, tasks added meanwhile included, twice per tick; the delayed executor offers its task to the
      * deque once the delay has passed. Task cost is simulated by advancing {@link #now}, the lane's clock.
      */
     static final class FakeWorld implements WorldBatcher.Host {
@@ -376,7 +376,7 @@ class WorldBatcherTest {
     @Test
     void aLostContinuationIsReplacedOnTheNextSubmitAfterTheStallTimeout() {
         FakeWorld world = new FakeWorld();
-        world.dropLater = true; // the world stopped accepting tasks: scheduleAfter's offer is silently dropped
+        world.dropLater = true; // the world stopped accepting tasks and silently dropped the continuation
         WorldBatcher b = world.lane(64, 2 * MS, 1024);
         AtomicInteger ran = new AtomicInteger();
         for (int i = 0; i < 3; i++) {

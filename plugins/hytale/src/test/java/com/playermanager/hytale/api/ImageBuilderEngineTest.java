@@ -8,8 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.hypixel.hytale.server.core.universe.world.chunk.BlockChunk;
 import com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn;
-import com.hypixel.hytale.server.core.universe.world.chunk.section.EnvironmentSection;
+import com.hypixel.hytale.server.core.universe.world.chunk.heightmap.LegacyHeightmap;
+import com.hypixel.hytale.server.core.universe.world.chunk.palette.IntBytePalette;
 import com.hypixel.hytale.server.core.universe.world.worldmap.provider.chunk.ImageBuilder;
 import com.playermanager.hytale.BridgeLog;
 import java.nio.file.Path;
@@ -35,6 +37,15 @@ class ImageBuilderEngineTest {
         return ((ImageBuilderEngine.Used) job).builder();
     }
 
+    private static BlockChunk column() throws ReflectiveOperationException {
+        IntBytePalette tints = new IntBytePalette(0x33aa22);
+        try {
+            return BlockChunk.class.getConstructor(IntBytePalette.class).newInstance(tints);
+        } catch (NoSuchMethodException legacy) {
+            return BlockChunk.class.getConstructor(int.class, int.class, IntBytePalette.class).newInstance(1, 0, tints);
+        }
+    }
+
     @Test
     void aReleasedBuilderIsReusedByThePoolAndNeverQueuedTwice() throws Exception {
         ImageBuilderEngine e = engine(true, ImageBuilderEngine.ACQUIRE);
@@ -57,8 +68,7 @@ class ImageBuilderEngineTest {
         ImageBuilderEngine e = engine(true, ImageBuilderEngine.ACQUIRE);
         MapRenderer.Job job = e.open(1L, SIZE + 1, null);
         ImageBuilder ib = builder(job);
-        job.environmentSections()[0] = (EnvironmentSection) null;
-        job.inputs(null, new HeightmapColumn());
+        job.inputs(column(), new HeightmapColumn(new LegacyHeightmap()));
         var heightmap = ImageBuilder.class.getDeclaredField("heightmapColumn");
         heightmap.setAccessible(true);
         assertTrue(heightmap.get(ib) instanceof HeightmapColumn);
@@ -82,12 +92,16 @@ class ImageBuilderEngineTest {
     }
 
     @Test
-    void aFailingServerRendererSurfacesAsRenderFailedWithItsCause() throws Exception {
-        MapRenderer.Job job = engine(true, ImageBuilderEngine.ACQUIRE).open(1L, SIZE + 3, null);
-        // no chunk was fed: the server's code fails inside generateImageAsync
-        MapRenderer.RenderFailed failed = assertThrows(MapRenderer.RenderFailed.class, job::generate);
-        assertTrue(failed.getCause() instanceof RuntimeException, String.valueOf(failed.getCause()));
-        job.close();
+    void aMissingHeightmapSurfacesAsRenderFailedWithItsCause() throws Exception {
+        BlockChunk chunk = column();
+        try (MapRenderer.Job job = engine(true, ImageBuilderEngine.ACQUIRE).open(1L, SIZE + 3, null)) {
+            // Hytale 0.8 reads the heightmap while preparing the samples. Earlier builds read it during generation.
+            MapRenderer.RenderFailed failed = assertThrows(MapRenderer.RenderFailed.class, () -> {
+                job.inputs(chunk, null);
+                job.generate();
+            });
+            assertTrue(failed.getCause() instanceof NullPointerException, String.valueOf(failed.getCause()));
+        }
     }
 
     @Test

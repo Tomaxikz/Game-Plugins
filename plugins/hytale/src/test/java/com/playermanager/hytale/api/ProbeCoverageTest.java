@@ -120,6 +120,7 @@ class ProbeCoverageTest {
     static final Map<String, String> UNUSED_OK = Map.of(
             "com.hypixel.hytale.math.util.ChunkUtil#SIZE", "compile-time constant: javac inlines it, no reference remains",
             "com.hypixel.hytale.math.util.ChunkUtil#BITS", "compile-time constant: javac inlines it, no reference remains",
+            "com.hypixel.hytale.math.util.ChunkUtil#HEIGHT_SECTIONS", "compile-time constant: javac inlines it",
             "com.hypixel.hytale.server.core.universe.world.chunk.heightmap.HeightmapColumn#NO_HEIGHT",
             "compile-time constant: javac inlines it, no reference remains");
 

@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test;
  * Structure guard for threading rule T1 (game state only on the owning world thread), on the compiled classes of the
  * api package (the same constant-pool scan as {@link ProbeCoverageTest}):
  * <ul>
- * <li>only {@link Worlds} may queue work on a world ({@code World.execute}, {@code World.scheduleAfter});
+ * <li>only {@link Worlds} may queue work on a world ({@code World.execute});
  * <li>only classes that run on world threads may read components or resources from a {@code Store};
  * <li>nobody may call {@code getChunkReferenceAsync} (it parks the world thread's chunk loading on the common pool) or
  * {@code ImageBuilder.build} (it fetches chunks synchronously): the map renderer drives the builder step by step.
@@ -67,9 +67,10 @@ class T1StructureTest {
 
     @Test
     void onlyWorldsQueuesWorkOnAWorld() throws Exception {
-        Map<String, Set<String>> u = users(WORLD + "execute(", WORLD + "scheduleAfter(");
-        assertTrue(u.size() >= 2, "the scan must see Worlds' own calls: " + u);
-        assertEquals(Set.of("Worlds"), flatten(u), u.toString());
+        assertEquals(Set.of("Worlds"), flatten(users(WORLD + "execute(")));
+        assertEquals(Map.of(), users(WORLD + "scheduleAfter("));
+        assertTrue(Probe.load(getClass().getClassLoader()).members("base").stream()
+                .noneMatch(member -> member.name().equals("scheduleAfter")));
     }
 
     @Test

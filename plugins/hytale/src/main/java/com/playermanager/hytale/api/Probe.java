@@ -132,6 +132,7 @@ final class Probe {
     }
 
     static Probe parse(ClassLoader loader, String text) {
+        text = text.replace("@npc", NpcAccess.owner(loader));
         Map<String, Section> out = new LinkedHashMap<>();
         Section cur = null;
         int n = 0;

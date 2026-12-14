@@ -19,7 +19,9 @@ java {
 }
 
 repositories {
-    mavenCentral()
+    mavenCentral {
+        content { excludeGroup("com.hypixel.hytale") }
+    }
     // Hypixel Studios' public Maven repository (no login). The server artifact is the API.
     // It is a compile-time dependency only: it is never packaged into the bridge jar.
     maven("https://maven.hytale.com/$hytaleChannel") {

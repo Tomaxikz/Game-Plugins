@@ -12,7 +12,6 @@ import com.hypixel.hytale.server.core.modules.entitystats.EntityStatValue;
 import com.hypixel.hytale.server.core.modules.entitystats.asset.DefaultEntityStatTypes;
 import com.hypixel.hytale.server.core.universe.PlayerRef;
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore;
-import com.hypixel.hytale.server.npc.entities.NPCEntity;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -152,15 +151,16 @@ final class NearbyReads {
         TransformComponent tc = h.tc();
         Map<String, Object> row = new LinkedHashMap<>();
         PlayerRef other = st.getComponent(r, PlayerRef.getComponentType());
-        NPCEntity npc = other == null ? st.getComponent(r, NPCEntity.getComponentType()) : null;
         if (other != null) {
             row.put("type", "player");
             row.put("name", other.getUsername());
             row.put("id", other.getUuid().toString());
         } else {
-            String type = npc != null ? npc.getNPCTypeId()
-                    : (st.getComponent(r, ItemComponent.getComponentType()) != null ? "item" : "entity");
-            row.put("type", type == null ? "npc" : type);
+            String type = Entities.npcRole(st, r);
+            if (type == null) {
+                type = st.getComponent(r, ItemComponent.getComponentType()) != null ? "item" : "entity";
+            }
+            row.put("type", type);
             UUIDComponent uc = st.getComponent(r, UUIDComponent.getComponentType());
             if (uc != null) {
                 row.put("id", uc.getUuid().toString());
